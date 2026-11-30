@@ -11,8 +11,10 @@ from conifer.utils.performance.scan.manifest import Manifest, Point, expand_spec
 from conifer.utils.performance.scan.build import make_model, build_point, run_point
 from conifer.utils.performance.scan.run import run_manifest
 from conifer.utils.performance.scan.gather import gather, status_report
-from conifer.utils.performance.scan.plan import DummyCostModel, group_into_batches, plan
+from conifer.utils.performance.scan.plan import (DummyCostModel, group_into_batches,
+                                                 outstanding_points, plan, replan)
 
 __all__ = ['RandomTree', 'random_model', 'Axis', 'ScanSpec', 'Manifest', 'Point',
            'expand_spec', 'make_model', 'build_point', 'run_point', 'run_manifest',
-           'gather', 'status_report', 'plan', 'group_into_batches', 'DummyCostModel']
+           'gather', 'status_report', 'plan', 'group_into_batches', 'replan',
+           'outstanding_points', 'DummyCostModel']

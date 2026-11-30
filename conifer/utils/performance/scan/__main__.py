@@ -4,7 +4,8 @@ import logging
 
 from conifer.utils.performance.scan.gather import add_gather_arguments, gather_from_args, status_report
 from conifer.utils.performance.scan.manifest import expand_spec
-from conifer.utils.performance.scan.plan import add_plan_arguments, plan_from_args
+from conifer.utils.performance.scan.plan import (add_plan_arguments, add_replan_arguments,
+                                                 plan_from_args, replan_from_args)
 from conifer.utils.performance.scan.run import add_arguments as add_run_arguments
 from conifer.utils.performance.scan.run import run_from_args
 
@@ -22,6 +23,10 @@ def main(argv=None):
   p = sub.add_parser('plan', help='cost estimate and optional LPT sharding')
   add_plan_arguments(p)
   p.set_defaults(func=plan_from_args)
+
+  p = sub.add_parser('replan', help='redistribute the still-outstanding points into shards/rerun_NN.jsonl')
+  add_replan_arguments(p)
+  p.set_defaults(func=replan_from_args)
 
   p = sub.add_parser('run', help='build pending points of a scan or shard')
   add_run_arguments(p)
