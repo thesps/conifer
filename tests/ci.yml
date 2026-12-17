@@ -44,7 +44,7 @@ variables:
 
 .pytest-fpga:
   extends: .pytest
-  image: registry.cern.ch/ci4fpga/vivado:2024.1
+  image: registry.cern.ch/ci4fpga/vivado:2026.2
   tags:
     - fpga-mid
   before_script:
