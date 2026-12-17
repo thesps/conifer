@@ -2,17 +2,22 @@ variables:
   CONIFER_PYTHON_VERSION: "3.12"
 
 .snippets:
-  ghdl_docker_setup:
+  ghdl_system_setup:
     - apt update
     - apt install -y build-essential wget git ca-certificates
-    - wget -O Miniforge3.sh "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+  # the same Python environment for every image, independent of the image's own Python
+  python_setup:
+    - MINIFORGE_URL="https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+    - if command -v wget > /dev/null; then wget -O Miniforge3.sh "$MINIFORGE_URL"; else curl -fsSL -o Miniforge3.sh "$MINIFORGE_URL"; fi
     - bash Miniforge3.sh -b -p "${HOME}/conda"
     - source "${HOME}/conda/etc/profile.d/mamba.sh"
     - mamba create -y -n conifer "python=${CONIFER_PYTHON_VERSION}"
     - mamba activate conifer
-  before_script:
-    - pip install -r dev_requirements.txt
-    - pip install .
+  install_constrained:
+    - python -m pip install -r dev_requirements.txt -c tests/constraints.txt
+    - python -m pip install . -c tests/constraints.txt
+    - python --version
+    - python -m pip freeze
 
 .pytest:
   stage: test
@@ -33,8 +38,9 @@ variables:
   tags:
     - k8s-default
   before_script:
-    - !reference [.snippets, ghdl_docker_setup]
-    - !reference [.snippets, before_script]
+    - !reference [.snippets, ghdl_system_setup]
+    - !reference [.snippets, python_setup]
+    - !reference [.snippets, install_constrained]
 
 .pytest-fpga:
   extends: .pytest
@@ -42,9 +48,11 @@ variables:
   tags:
     - fpga-mid
   before_script:
-    - !reference [.snippets, before_script]
+    - !reference [.snippets, python_setup]
+    - !reference [.snippets, install_constrained]
 
 # Check whether the dependency stack installs and imports on newer Python versions
+# Dependencies are deliberately unconstrained, to catch problems with new releases
 python-version-check:
   stage: test
   image: registry.cern.ch/docker.io/ghdl/ghdl:7.0.0-dev-gcc-ubuntu-24.04
@@ -53,15 +61,10 @@ python-version-check:
   allow_failure: true
   parallel:
     matrix:
-      - NEXT_PYTHON_VERSION: ["3.13", "3.14"]
+      - CONIFER_PYTHON_VERSION: ["3.13", "3.14"]
   before_script:
-    - apt update
-    - apt install -y build-essential wget git ca-certificates
-    - wget -O Miniforge3.sh "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
-    - bash Miniforge3.sh -b -p "${HOME}/conda"
-    - source "${HOME}/conda/etc/profile.d/mamba.sh"
-    - mamba create -y -n conifer-next "python=${NEXT_PYTHON_VERSION}"
-    - mamba activate conifer-next
+    - !reference [.snippets, ghdl_system_setup]
+    - !reference [.snippets, python_setup]
   script:
     - python --version
     - pip install -r dev_requirements.txt
