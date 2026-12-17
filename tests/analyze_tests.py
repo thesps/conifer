@@ -13,7 +13,7 @@ pytest.{name}:
 extends_override = {'backends' : 'fpga'}
 
 # allow the following jobs to fail
-allow_failure = ['backends', 'xgb_converter', 'onnx_to_hls']
+allow_failure = ['xgb_converter', 'onnx_to_hls']
 
 # check whether "build" method is called in the test -> needs different resources
 def calls_build(test_filename):
