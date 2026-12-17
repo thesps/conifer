@@ -26,9 +26,7 @@ class CPPConfig(MultiPrecisionConfig):
 
   def add_tree_enabled(self):
     '''
-    Whether to sum the tree scores with a balanced adder tree (True) or sequentially (False)
-    The user setting 'use_add_tree' takes precedence. If unspecified, the adder tree is used when the score precision
-    saturates: saturating addition is not associative, so the order must match the HLS and VHDL backends.
+    Use balanced adder tree: prioritize user config, fall back to saturation mode setting
     '''
     if self.use_add_tree is not None:
       return bool(self.use_add_tree)
