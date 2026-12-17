@@ -10,6 +10,9 @@ logger = logging.getLogger(__name__)
 
 class CPPConfig(MultiPrecisionConfig):
   backend = 'cpp'
+  _config_fields = MultiPrecisionConfig._config_fields + ['use_add_tree']
+  _alternates = {**MultiPrecisionConfig._alternates, 'use_add_tree' : ['UseAddTree', 'useAddTree']}
+  _allow_undefined = [*MultiPrecisionConfig._allow_undefined, 'use_add_tree']
 
   def __init__(self, configDict):
     super(CPPConfig, self).__init__(configDict, validate=True)
@@ -19,6 +22,17 @@ class CPPConfig(MultiPrecisionConfig):
     # TODO: proagate different precisions properly through backend
     # for now enforce that all the precisions are equal
     assert self.input_precision == self.threshold_precision, f'input & threshold precision must be equal, got: {self.input_precision} & {self.threshold_precision}'
+    assert self.use_add_tree in (None, True, False), f'use_add_tree must be True, False, or None (choose from the score precision), got: {self.use_add_tree}'
+
+  def add_tree_enabled(self):
+    '''
+    Whether to sum the tree scores with a balanced adder tree (True) or sequentially (False)
+    The user setting 'use_add_tree' takes precedence. If unspecified, the adder tree is used when the score precision
+    saturates: saturating addition is not associative, so the order must match the HLS and VHDL backends.
+    '''
+    if self.use_add_tree is not None:
+      return bool(self.use_add_tree)
+    return 'AP_SAT' in self.score_precision # AP_SAT, AP_SAT_ZERO, AP_SAT_SYM
 
 class CPPModel(ModelBase):
   def __init__(self, ensembleDict, config, metadata=None):
@@ -58,7 +72,7 @@ class CPPModel(ModelBase):
         newline += f"    typedef {cfg.input_precision} input_t;\n"
         newline += f"    typedef {cfg.weight_precision} weight_t;\n"  
         newline += f"    typedef {cfg.score_precision} score_t;\n"
-        newline += f"    static constexpr bool useAddTree = false;\n"
+        newline += f"    static constexpr bool useAddTree = {str(cfg.add_tree_enabled()).lower()};\n"
         newline += f"{'}'};\n"
       elif 'PYBIND11_MODULE' in line:
         newline = line.replace('conifer_bridge', f'conifer_bridge_{self._stamp}')
@@ -138,7 +152,8 @@ def auto_config():
     config = {'Backend' : 'cpp',
               'ProjectName': 'my_prj',
               'OutputDir': 'my-conifer-prj',
-              'Precision': 'ap_fixed<18,8>'}
+              'Precision': 'ap_fixed<18,8>',
+              'UseAddTree': None} # None: use the adder tree only if the score precision saturates
     return config
 
 def make_model(ensembleDict, config):

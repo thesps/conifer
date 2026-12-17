@@ -151,9 +151,11 @@ class ConfigBase:
 
     def __init__(self, configDict, validate=True):
         for key in self._config_fields:
+            if key in self._allow_undefined:
+                setattr(self, key, None)
             for k in [key, *self._alternates[key]]:
                 val = configDict.get(k, None)
-                if val is not None or key in self._allow_undefined:
+                if val is not None:
                     setattr(self, key, val)
         if validate:
             self._validate()
