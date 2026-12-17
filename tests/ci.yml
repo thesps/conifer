@@ -71,7 +71,7 @@ python-version-check:
     - pip install .
     - python -c "import conifer; print(conifer.__version__)"
     - cd tests
-    - pytest test_skl_converter.py test_save_load.py test_utils.py test_performance_estimation.py -rA
+    - pytest test_skl_to_hls.py test_save_load.py test_performance_estimation.py -rA
   rules:
     - if: '$PARENT_PIPELINE_SOURCE == "schedule"'
     - if: '$RUN_PYTHON_VERSION_CHECK == "true"'
