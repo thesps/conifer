@@ -82,6 +82,12 @@ def convert_graph(onnx_clf):
     dict_tree['feature']=feature[tree_ids==tree_id]
     dict_tree['weight']=weights[tree_ids==tree_id]
     dict_tree['threshold']=threshold[tree_ids==tree_id]
+    # Conifer sends the comparison result to children_left. ONNX GT/GTE
+    # send it to the true child, so route those through the complementary test.
+    inverted = np.isin(mode, [b'BRANCH_GT', b'BRANCH_GTE'])
+    true_children = dict_tree['children_left'][inverted].copy()
+    dict_tree['children_left'][inverted] = dict_tree['children_right'][inverted]
+    dict_tree['children_right'][inverted] = true_children
     dict_tree['feature'][mode==b'LEAF'] = -2
     dict_tree['weight'][mode==b'LEAF'] = [0 for i in range(no_features)]
     dict_tree['threshold'][mode==b'LEAF'] = -2
