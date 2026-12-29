@@ -65,7 +65,12 @@ def convert_from_xgboost(model, config=None):
   return make_model(ensembleDict, config)
 
 def convert_from_onnx(model, config=None):
-  '''Convert a BDT from an ONNX model and configuration'''
+  '''Convert a BDT from an ONNX model and configuration.
+
+  Python and floating-point C++ and Xilinx HLS inference follow each node's
+  missing-value direction. Fixed-point inputs cannot represent NaN and must
+  be imputed before inference.
+  '''
   ensembleDict = get_converter('onnx').convert(model)
   return make_model(ensembleDict, config)
 

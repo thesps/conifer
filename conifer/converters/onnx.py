@@ -64,6 +64,11 @@ def convert_graph(onnx_clf):
   leaf_values=np.array(node.attribute[attr_dict['class_weights']].floats)
   node_values=np.array(node.attribute[attr_dict['nodes_values']].floats)
   modes=np.array(node.attribute[attr_dict['nodes_modes']].strings)
+  missing_true = np.zeros(len(modes), dtype=bool)
+  if 'nodes_missing_value_tracks_true' in attr_dict:
+    flags = node.attribute[attr_dict['nodes_missing_value_tracks_true']].ints
+    if len(flags):
+      missing_true = np.array(flags, dtype=bool)
   values_copy=np.copy(leaf_values)
   tree_no=len(np.unique(tree_ids))
   treelist=[]
@@ -82,6 +87,13 @@ def convert_graph(onnx_clf):
     dict_tree['feature']=feature[tree_ids==tree_id]
     dict_tree['weight']=weights[tree_ids==tree_id]
     dict_tree['threshold']=threshold[tree_ids==tree_id]
+    # GT/GTE use the complementary comparison, so their true child is on the right.
+    inverted = np.isin(mode, [b'BRANCH_GT', b'BRANCH_GTE'])
+    # ONNX sends NaNs to the false child by default, independently of the comparison.
+    dict_tree['missing_go_to_left'] = missing_true[tree_ids==tree_id] ^ inverted
+    true_children = dict_tree['children_left'][inverted].copy()
+    dict_tree['children_left'][inverted] = dict_tree['children_right'][inverted]
+    dict_tree['children_right'][inverted] = true_children
     dict_tree['feature'][mode==b'LEAF'] = -2
     dict_tree['weight'][mode==b'LEAF'] = [0 for i in range(no_features)]
     dict_tree['threshold'][mode==b'LEAF'] = -2

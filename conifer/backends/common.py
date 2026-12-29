@@ -68,6 +68,8 @@ class BottomUpDecisionTree(DecisionTreeBase):
         if self.children_left[i] == -1 and self.depth[i] != max_depth:
           self.children_left.extend([-1, -1])
           self.children_right.extend([-1, -1])
+          if self.missing_go_to_left is not None:
+            self.missing_go_to_left.extend([False, False])
           self.parent.extend([i, i])
           self.feature.extend([-2, -2])
           self.threshold.extend([-2.0, -2.0])

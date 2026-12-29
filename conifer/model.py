@@ -37,9 +37,16 @@ class DecisionTreeBase:
       val = treeDict.get(key, None)
       assert val is not None, f"Missing expected key {key} in treeDict"
       setattr(self, key, val)
+    self.missing_go_to_left = treeDict.get('missing_go_to_left')
     assert splitting_convention in ["<", "<="]
     self.splitting_convention = splitting_convention
     self.split_function = lambda arg1, arg2: arg1 < arg2 if splitting_convention == '<' else arg1 <= arg2
+
+  def _to_dict(self):
+    tree = {key: getattr(self, key) for key in DecisionTreeBase._tree_fields}
+    if self.missing_go_to_left is not None:
+      tree['missing_go_to_left'] = self.missing_go_to_left
+    return tree
 
   def n_nodes(self):
     return len(self.feature)
@@ -122,7 +129,12 @@ class DecisionTreeBase:
     for i, x in enumerate(X):
       n = 0
       while self.feature[n] != -2:
-        comp=self.split_function(np.dot(x,self.weight[n]),self.threshold[n])
+        if self.missing_go_to_left is None:
+          comp = self.split_function(np.dot(x, self.weight[n]), self.threshold[n])
+        else:
+          # ONNX splits on one feature. A dot product would propagate NaNs from unrelated features.
+          value = x[self.feature[n]]
+          comp = self.missing_go_to_left[n] if np.isnan(value) else self.split_function(value, self.threshold[n])
         n = self.children_left[n] if comp else self.children_right[n]
       y[i] = n
     return y
@@ -272,7 +284,7 @@ class ModelBase:
             filename to save to
         '''
         dictionary = {key : getattr(self, key) for key in ModelBase._ensemble_fields}
-        dictionary['trees'] = [[{key : getattr(tree, key) for key in DecisionTreeBase._tree_fields} for tree in trees_i] for trees_i in self.trees]
+        dictionary['trees'] = [[tree._to_dict() for tree in trees_i] for trees_i in self.trees]
         dictionary['config'] = self.config._to_dict()
         dictionary['metadata'] = [md._to_dict() for md in self._metadata]
         js = json.dumps(dictionary, indent=2)
