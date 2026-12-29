@@ -2,6 +2,7 @@
 #define BDT_H__
 
 #include "ap_fixed.h"
+#include <cmath>
 #include <cstring>
 #include <functional>
 
@@ -39,6 +40,9 @@ public:
   int children_left[n_nodes];
   int children_right[n_nodes];
   int parent[n_nodes];
+#ifdef CONIFER_MISSING_ROUTES
+  bool missing_go_to_left[n_nodes];
+#endif
 
   template<typename T, typename U>
   score_t decision_function(input_t x, bool (*split_fn)(const T*, const U*)) const{
@@ -73,15 +77,19 @@ public:
       #pragma HLS unroll
       // Only non-leaf nodes do comparisons
       // negative values mean is a leaf (sklearn: -2)
-      T accumulation = 0;
       if(feature[i] >= 0){
-        accumulation = 0;
+#ifdef CONIFER_MISSING_ROUTES
+        const T input = x[feature[i]];
+        comparison[i] = std::isnan(input) ? missing_go_to_left[i] : split_fn(&input, &threshold[i]);
+#else
+        T accumulation = 0;
         // Multiply input x by weight vector, axis aligned uses a one hot encoded weight
         // Oblique uses a variable weight per feature
         for(int i_feat = 0; i_feat < n_features; i_feat++ ){
           accumulation += x[i_feat] * weight[i][i_feat];
         }
         comparison[i] = split_fn(&accumulation, &threshold[i]);
+#endif
       }else{
         comparison[i] = true;
       }

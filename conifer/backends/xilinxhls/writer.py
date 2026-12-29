@@ -84,6 +84,9 @@ class XilinxHLSModel(ModelBase):
         trees = ensembleDict.get('trees', None)
         assert trees is not None, f'Missing expected key trees in ensembleDict'
         self.trees = [[BottomUpDecisionTree(treeDict, self.splitting_convention) for treeDict in trees_class] for trees_class in trees]
+        self._use_missing_routes = self.config.input_precision in ('float', 'double') and all(
+            tree.missing_go_to_left is not None for trees_class in self.trees for tree in trees_class
+        )
         if not self.config.unroll:
             for trees_class in self.trees:
                 for tree in trees_class:
@@ -96,12 +99,11 @@ class XilinxHLSModel(ModelBase):
         cfg = self.config
         filedir = os.path.dirname(os.path.abspath(__file__))
         
-        if cfg.unroll:
-            copyfile(f'{filedir}/firmware/BDT_unrolled.h',
-                     f'{cfg.output_dir}/firmware/BDT.h')
-        else:
-            copyfile(f'{filedir}/firmware/BDT_rolled.h',
-                     f'{cfg.output_dir}/firmware/BDT.h')
+        header = 'BDT_unrolled.h' if cfg.unroll else 'BDT_rolled.h'
+        with open(f'{filedir}/firmware/{header}') as src, open(f'{cfg.output_dir}/firmware/BDT.h', 'w') as dst:
+            if self._use_missing_routes:
+                dst.write('#define CONIFER_MISSING_ROUTES\n')
+            dst.write(src.read())
 
         if cfg.unroll:
             fin = open(f'{filedir}/hls-template/firmware/BDT_unrolled.cpp', 'r')
@@ -169,13 +171,18 @@ class XilinxHLSModel(ModelBase):
             self._write_parameters_h_array(fout)
         fout.close()       
 
+    def _tree_fields(self):
+        fields = ['feature', 'weight', 'threshold', 'value', 'children_left', 'children_right', 'parent']
+        if self._use_missing_routes:
+            fields.append('missing_go_to_left')
+        return fields
+
     def _write_parameters_h_unrolled(self, fout):
         '''
         Write the parameters.h file with manually unrolled trees
         '''
         cfg = self.config
-        tree_fields = ['feature', 'weight', 'threshold',  'value',
-                       'children_left', 'children_right', 'parent']
+        tree_fields = self._tree_fields()
 
         # write the BDT instance
         fout.write(
@@ -207,7 +214,9 @@ class XilinxHLSModel(ModelBase):
                 # loop over fields
                 for ifield, field in enumerate(tree_fields):
                     newline = '    {'
-                    if field in ['weight']:
+                    if field == 'missing_go_to_left':
+                        newline += ','.join(str(int(v)) for v in tree.missing_go_to_left)
+                    elif field in ['weight']:
                         newline += ','.join(map(str, getattr(tree, field))).replace("[", "{").replace("]", "}")
                     else:   
                         newline += ','.join(map(str, getattr(tree, field)))
@@ -225,8 +234,7 @@ class XilinxHLSModel(ModelBase):
         Write the parameters.h file with the array of trees
         '''
 
-        tree_fields = ['feature', 'weight','threshold', 'value',
-                    'children_left', 'children_right', 'parent']
+        tree_fields = self._tree_fields()
 
         fout.write(
             "static const BDT::BDT<n_trees, max_depth, n_classes, n_features, input_arr_t, score_t, weight_t,threshold_t, unroll> bdt = \n")
@@ -253,7 +261,9 @@ class XilinxHLSModel(ModelBase):
                 # loop over fields
                 for ifield, field in enumerate(tree_fields):
                     newline = '\t\t\t\t{'
-                    if field in ['weight']:
+                    if field == 'missing_go_to_left':
+                        newline += ','.join(str(int(v)) for v in tree.missing_go_to_left)
+                    elif field in ['weight']:
                         newline += ','.join(map(str, getattr(tree, field))).replace("[", "{").replace("]", "}")
                     else:
                         newline += ','.join(map(str, getattr(tree, field)))

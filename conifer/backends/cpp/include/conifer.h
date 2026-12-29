@@ -3,6 +3,8 @@
 #include "nlohmann/json.hpp"
 #include <cassert>
 #include <fstream>
+#include <cmath>
+#include <type_traits>
 
 namespace conifer{
 
@@ -80,6 +82,7 @@ private:
   std::vector<std::vector<double>> weight;
   std::vector<int> children_left;
   std::vector<int> children_right;
+  std::vector<bool> missing_go_to_left;
   std::vector<T> threshold_;
   std::vector<U> value_;
   std::vector<double> threshold;
@@ -92,23 +95,29 @@ public:
     /* Do the prediction */
     int i = 0;
     bool comparison;
-    T accumulation = 0;
     while(feature[i] != -2){ // continue until reaching leaf
-      accumulation = 0;
-      // Multiply input x by weight vector, axis aligned uses a one hot encoded weight
-      // Oblique uses a variable weight per feature
-      for(unsigned int i_feat = 0; i_feat < weight_[i].size(); i_feat++){
-        accumulation += x[i_feat] * weight_[i][i_feat];
+      if (!missing_go_to_left.empty()) {
+        // Use only the selected feature: multiplying an unrelated NaN by zero still produces NaN.
+        const T &v = x.at(feature[i]);
+        comparison = std::isnan(static_cast<double>(v)) ? missing_go_to_left.at(i) : split(v, threshold_[i]);
+      } else {
+        T accumulation = 0;
+        for(unsigned int i_feat = 0; i_feat < weight_[i].size(); i_feat++){
+          accumulation += x[i_feat] * weight_[i][i_feat];
+        }
+        comparison = split(accumulation, threshold_[i]);
       }
-      comparison = split(accumulation, threshold_[i]);
       i = comparison ? children_left[i] : children_right[i];
     }
     return value_[i];
   }
 
-  void init_(std::function<bool (T, T)> split){
+  void init_(std::function<bool (T, T)> split, const std::vector<bool> &missing = {}){
     /* Since T, U types may not be readable from the JSON, read them to double and the cast them here */
     this->split = split;
+    if (std::is_floating_point<T>::value) {
+      missing_go_to_left = missing;
+    }
     std::transform(threshold.begin(), threshold.end(), std::back_inserter(threshold_),
                    [](double t) -> T { return (T) t; });
     std::transform(value.begin(), value.end(), std::back_inserter(value_),
@@ -163,9 +172,11 @@ public:
     if(n_classes == 2) n_classes = 1;
     std::transform(init_predict.begin(), init_predict.end(), std::back_inserter(init_predict_),
                    [](double ip) -> U { return (U) ip; });
+    const auto &tree_data = j.at("trees");
     for(unsigned int i = 0; i < n_trees; i++){
       for(unsigned int j = 0; j < n_classes; j++){
-        trees.at(i).at(j).init_(split);
+        const auto &tree = tree_data.at(i).at(j);
+        trees.at(i).at(j).init_(split, tree.value("missing_go_to_left", std::vector<bool>{}));
       }
     }
   }

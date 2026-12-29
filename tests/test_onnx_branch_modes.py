@@ -1,59 +1,78 @@
-from types import SimpleNamespace
-
+import numpy as np
+import onnx
+import onnxruntime as ort
 import pytest
+from onnx import TensorProto, helper
 
-from conifer.converters.onnx import convert_graph
-
-
-def _attribute(name, **values):
-    return SimpleNamespace(name=name, **values)
+import conifer
 
 
-def _greater_than(value, threshold):
-    return value > threshold
-
-
-def _greater_than_or_equal(value, threshold):
-    return value >= threshold
-
-
-def _one_split_model(mode):
-    """Build the small ONNX object shape consumed by convert_graph."""
-    tree = SimpleNamespace(
-        attribute=[
-            _attribute("nodes_treeids", ints=[0, 0, 0]),
-            _attribute("nodes_falsenodeids", ints=[2, -1, -1]),
-            _attribute("nodes_truenodeids", ints=[1, -1, -1]),
-            _attribute("nodes_values", floats=[0.5, 0.0, 0.0]),
-            _attribute("nodes_featureids", ints=[0, 0, 0]),
-            _attribute("class_weights", floats=[10.0, 20.0]),
-            _attribute("nodes_modes", strings=[mode, b"LEAF", b"LEAF"]),
-            _attribute("base_values", floats=[0.0]),
-        ]
+def _classifier(mode, missing):
+    # The true child of the root tests a second feature. Each leaf has a distinct score.
+    attrs = {}
+    if missing is not None:
+        attrs["nodes_missing_value_tracks_true"] = [*missing, 0, 0, 0]
+    tree = helper.make_node(
+        "TreeEnsembleClassifier", ["x"], ["label", "scores"], domain="ai.onnx.ml",
+        nodes_treeids=[0] * 5,
+        nodes_nodeids=[0, 1, 2, 3, 4],
+        nodes_modes=[mode, mode, "LEAF", "LEAF", "LEAF"],
+        nodes_featureids=[0, 1, 0, 0, 0],
+        nodes_values=[0.5, 0.25, 0., 0., 0.],
+        nodes_truenodeids=[1, 3, 0, 0, 0],
+        nodes_falsenodeids=[2, 4, 0, 0, 0],
+        class_treeids=[0, 0, 0], class_nodeids=[2, 3, 4], class_ids=[0, 0, 0],
+        class_weights=[0.25, 0.5, 0.75], classlabels_int64s=[0, 1], base_values=[0.],
+        **attrs,
     )
-    zip_map = SimpleNamespace(name="ZipMap", attribute=[SimpleNamespace(ints=[0, 1])])
-    shape = SimpleNamespace(dim=[SimpleNamespace(dim_value=1), SimpleNamespace(dim_value=1)])
-    graph_input = SimpleNamespace(type=SimpleNamespace(tensor_type=SimpleNamespace(shape=shape)))
-    return SimpleNamespace(graph=SimpleNamespace(node=[tree, zip_map], input=[graph_input]))
+    zip_map = helper.make_node(
+        "ZipMap", ["scores"], ["probs"], name="ZipMap", domain="ai.onnx.ml", classlabels_int64s=[0, 1]
+    )
+    probs = helper.make_sequence_type_proto(
+        helper.make_map_type_proto(TensorProto.INT64, helper.make_tensor_type_proto(TensorProto.FLOAT, []))
+    )
+    graph = helper.make_graph(
+        [tree, zip_map], "branch_modes",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [None, 2])],
+        [helper.make_tensor_value_info("label", TensorProto.INT64, [None]), helper.make_value_info("probs", probs)],
+    )
+    model = helper.make_model(
+        graph, opset_imports=[helper.make_opsetid("", 15), helper.make_opsetid("ai.onnx.ml", 3)], ir_version=8
+    )
+    onnx.checker.check_model(model)
+    return model
 
 
-@pytest.mark.parametrize(
-    ("mode", "onnx_comparison"),
-    [
-        (b"BRANCH_GT", _greater_than),
-        (b"BRANCH_GTE", _greater_than_or_equal),
-    ],
-)
-@pytest.mark.parametrize("value", [0.25, 0.5, 0.75])
-def test_gt_and_gte_modes_keep_onnx_child_semantics(mode, onnx_comparison, value):
-    trees, _, _, _, _, splitting_convention = convert_graph(_one_split_model(mode))
-    tree = trees[0][0]
+def _reference(model):
+    # Include equality at both thresholds and NaNs in either or both features.
+    x = np.array([[a, b] for a in (0., 0.5, 1., np.nan) for b in (0., 0.25, 1., np.nan)], dtype=np.float32)
+    session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
+    return x, [row[1] for row in session.run(["probs"], {"x": x})[0]]
 
-    if splitting_convention == "<":
-        goes_left = value < 0.5
-    else:
-        goes_left = value <= 0.5
-    conifer_child = tree["children_left"][0] if goes_left else tree["children_right"][0]
-    expected_child = 1 if onnx_comparison(value, 0.5) else 2
 
-    assert conifer_child == expected_child
+@pytest.mark.parametrize("mode", ["BRANCH_GT", "BRANCH_GTE", "BRANCH_LT", "BRANCH_LEQ"])
+@pytest.mark.parametrize("missing", [None, (0, 1), (1, 0)], ids=["default", "false_true", "true_false"])
+def test_onnx_branch_modes(mode, missing, tmp_path):
+    model = _classifier(mode, missing)
+    x, expected = _reference(model)
+    converted = conifer.converters.convert_from_onnx(model)
+    np.testing.assert_array_equal(converted.decision_function(x), expected)
+
+    path = str(tmp_path / "model.json")
+    converted.save(path)
+    np.testing.assert_array_equal(conifer.model.load_model(path).decision_function(x), expected)
+
+
+@pytest.mark.parametrize("backend,options", [
+    ("cpp", {}),
+    ("xilinxhls", {"Unroll": True}),
+    ("xilinxhls", {"Unroll": False}),
+])
+def test_onnx_missing_values_compiled(backend, options, tmp_path):
+    model = _classifier("BRANCH_GTE", (0, 1))
+    x, expected = _reference(model)
+    config = conifer.backends.get_backend(backend).auto_config()
+    config.update(options, Precision="float", OutputDir=str(tmp_path))
+    converted = conifer.converters.convert_from_onnx(model, config)
+    converted.compile()
+    np.testing.assert_array_equal(converted.decision_function(x).ravel(), expected)
